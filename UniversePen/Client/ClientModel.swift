@@ -500,6 +500,8 @@ final class ClientModel: ObservableObject {
         commandOpen = UserDefaults.standard.bool(forKey: "debugOpenCommandCenter")
         // `-debugDemo YES` starts in the demo (UI checks; use with -debugNoAutoConnect).
         if UserDefaults.standard.bool(forKey: "debugDemo") { demoMode = true }
+        // `-debugMacSetupOffline YES` opens the Pencil setup without a Mac (UI checks).
+        if UserDefaults.standard.bool(forKey: "debugMacSetupOffline") { macSetupHost = HostInfo(hostID: "debug-offline", hostName: "Debug", sourceDescription: "") }
     }
 
     // MARK: Battery (shown in the Mac menu bar)

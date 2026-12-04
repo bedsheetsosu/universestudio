@@ -70,9 +70,9 @@ struct MacSetupView: View {
           }
           // Cracks from the seal show the app underneath, more with every tap.
           .overlay { Cracks(level: tapsDone, center: sealCenter).stroke(Brand.mint.opacity(0.9), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)).blur(radius: 1.5).allowsHitTesting(false) }
-          .mask {
-              Rectangle().overlay(Cracks(level: tapsDone, center: sealCenter).stroke(style: StrokeStyle(lineWidth: Double(tapsDone) * 3, lineCap: .round, lineJoin: .round)).blendMode(.destinationOut)).compositingGroup()
-          }
+          // A plain shape (no blend mode): the old destination-out mask sometimes rendered empty
+          // after a few page changes and hid the whole setup.
+          .mask { CrackMask(level: tapsDone, center: sealCenter) }
           // The setup flies apart on the third tap.
           .scaleEffect(exploded ? 1.35 : 1)
           .blur(radius: exploded ? 22 : 0)
@@ -594,6 +594,19 @@ private struct FinaleTapSurface: UIViewRepresentable {
             }
             onTap?()
         }
+    }
+}
+
+/// Everything except the cracks: used as the setup's mask so the app shows through them.
+private struct CrackMask: Shape {
+    let level: Int
+    let center: CGPoint
+    func path(in rect: CGRect) -> Path {
+        let full = Path(rect)
+        guard level > 0 else { return full }
+        let cracks = Cracks(level: level, center: center).path(in: rect)
+            .strokedPath(StrokeStyle(lineWidth: Double(level) * 3, lineCap: .round, lineJoin: .round))
+        return full.subtracting(cracks)
     }
 }
 
