@@ -1148,10 +1148,15 @@ final class HostController: ObservableObject {
                    full.width > size.width {
                     size = full
                 }
+                // "More space" modes: capture all of their pixels and average them down to the iPad
+                // here – ScreenCaptureKit's own scaling makes text shimmer at factors like 1.4×.
+                var capture: (width: Int, height: Int)?
+                if mode == .virtual, let full = Self.sourcePixelSize(rect, display: display.displayID, codec: cfg.quality.codec),
+                   full.width > size.width { capture = full }
                 // Everything on the display is mirrored, our own windows included.
                 let filter = SCContentFilter(display: display, excludingWindows: [])
                 injector.region = rect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
-                try await streamer.start(filter: filter, sourceRect: rect, width: size.width, height: size.height, quality: cfg.quality)
+                try await streamer.start(filter: filter, sourceRect: rect, width: size.width, height: size.height, capture: capture, quality: cfg.quality)
             case .window:
                 guard let window = scWindows[selectedWindow] else {
                     lastError = L("Kein Fenster gewählt.")

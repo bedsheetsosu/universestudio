@@ -2,6 +2,7 @@ import Foundation
 import ScreenCaptureKit
 import AppKit
 import CoreMedia
+import VideoToolbox
 import TafelKit
 
 struct StreamStats: Equatable {
@@ -53,8 +54,13 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// 10-bit 4:2:0 straight from ScreenCaptureKit for Main10 (no conversion), else 8-bit full range
     /// (all 256 steps instead of 220).
     private var pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    /// Set when capturing above the output size: averages the pixels down (sample queue only).
+    private var downscaler: Downscaler?
 
-    func start(filter: SCContentFilter, sourceRect: CGRect?, width: Int, height: Int, quality: StreamQuality) async throws {
+    /// `capture`: capture at this (larger) size and average it down to `width`×`height` here,
+    /// instead of ScreenCaptureKit's plain scaling, which makes text shimmer at odd factors.
+    func start(filter: SCContentFilter, sourceRect: CGRect?, width: Int, height: Int, capture: (width: Int, height: Int)? = nil,
+               quality: StreamQuality) async throws {
         currentFilter = filter
         currentSourceRect = sourceRect
         let enc = try VideoEncoder(codec: quality.codec, width: width, height: height, quality: quality)
@@ -76,9 +82,14 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
         encoderDescription = "\(quality.codec.rawValue.uppercased()) \(width)×\(height) · " + (enc.tenBit ? "10 bit · " : "8 bit · ")
             + (enc.isHardware ? "Hardware" : "Software") + (enc.usesLowLatencyRC ? " · Low-Latency-RC" : "")
 
+        downscaler = nil
+        var capW = width, capH = height
+        if let capture, capture.width > width, let d = Downscaler(width: width, height: height, pixelFormat: pixelFormat) {
+            downscaler = d; capW = capture.width; capH = capture.height
+        }
         let cfg = SCStreamConfiguration()
-        cfg.width = width
-        cfg.height = height
+        cfg.width = capW
+        cfg.height = capH
         if let sourceRect { cfg.sourceRect = sourceRect }
         cfg.scalesToFit = true
         // Capture the full backing pixels of HiDPI displays ("automatic" may pick the point size
@@ -174,7 +185,8 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sbuf, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int,
               let status = SCFrameStatus(rawValue: raw), status == .complete,
-              let pixelBuffer = CMSampleBufferGetImageBuffer(sbuf) else { return }
+              let captured = CMSampleBufferGetImageBuffer(sbuf) else { return }
+        guard let pixelBuffer = downscaler.map({ $0.scale(captured) }) ?? captured else { return }
         onFrame?(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sbuf))
         if let shouldEncode, !shouldEncode() {
             statsLock.withLock { dropped += 1 }
@@ -281,4 +293,36 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
         t.resume()
         statsTimer = t
     }
+}
+
+/// Averages a captured frame down to the stream size (VideoToolbox, on the GPU).
+private final class Downscaler {
+    private let session: VTPixelTransferSession
+    private let pool: CVPixelBufferPool
+
+    init?(width: Int, height: Int, pixelFormat: OSType) {
+        var s: VTPixelTransferSession?
+        guard VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &s) == noErr, let s else { return nil }
+        VTSessionSetProperty(s, key: kVTPixelTransferPropertyKey_DownsamplingMode, value: kVTDownsamplingMode_Average)
+        VTSessionSetProperty(s, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Normal)
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: pixelFormat,
+            kCVPixelBufferWidthKey: width,
+            kCVPixelBufferHeightKey: height,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var p: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &p) == kCVReturnSuccess, let p else { return nil }
+        session = s; pool = p
+    }
+
+    func scale(_ src: CVPixelBuffer) -> CVPixelBuffer? {
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out,
+              VTPixelTransferSessionTransferImage(session, from: src, to: out) == noErr else { return nil }
+        CVBufferPropagateAttachments(src, out)
+        return out
+    }
+
+    deinit { VTPixelTransferSessionInvalidate(session) }
 }
