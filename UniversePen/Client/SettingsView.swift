@@ -47,7 +47,7 @@ struct SettingsView: View {
         /// What the page contains, in the current language (for the search).
         var keywords: [String] {
             switch self {
-            case .general: return [L("Nur Monitor (keine Eingabe)"), L("Abdunkeln nach"), L("Pausen-Erinnerung"), L("Raster"),
+            case .general: return [L("Nur Monitor (keine Eingabe)"), L("Ton vom Mac"), L("Abdunkeln nach"), L("Pausen-Erinnerung"), L("Raster"),
                                    L("Latenz dauerhaft anzeigen"), L("Demo"), L("Einrichtung erneut starten")]
             case .look: return [L("Sprache"), L("Farben")]
             case .connection: return [L("Neu verbinden"), L("Trennen")]
@@ -201,6 +201,7 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section {
             Toggle(L("Nur Monitor (keine Eingabe)"), isOn: $model.settings.viewOnly)
+            Toggle(L("Ton vom Mac"), isOn: $model.quality.audio)
             Picker(L("Abdunkeln nach"), selection: $model.settings.dimAfterMinutes) {
                 Text(L("Nie")).tag(0.0)
                 Text("1 min").tag(1.0)
@@ -312,7 +313,6 @@ struct SettingsView: View {
 
     private var imageSection: some View {
         Section {
-            Toggle(L("Ton vom Mac"), isOn: $model.quality.audio)
             Toggle(L("Bitrate automatisch anpassen"), isOn: $model.quality.adaptive)
             Picker("Codec", selection: $model.quality.codec) {
                 Text("H.264").tag(VideoCodec.h264)
